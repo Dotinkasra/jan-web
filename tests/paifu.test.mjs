@@ -188,7 +188,7 @@ test('JSON API returns the complete Web result and CSV rows for each replay', as
   assert.match(await docs.text(), /POST \/api\/v1\/analyze/);
 });
 
-test('Tenhou-format Holojan logs work through the Web and API endpoints', async () => {
+test('tenhou.net/6 JSON logs work through the Web and API endpoints', async () => {
   const round = [
     [0, 0, 0], [25000, 25000, 25000, 25000], [11], [12],
     [], [], ['r22'], [], [], ['r23'], [], [], [], [], [], [],
