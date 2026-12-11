@@ -49,6 +49,7 @@ function page(localStorage, confirm = () => true) {
   const elements = { 'analyze-form': form, 'save-custom-preset': save,
     'delete-custom-preset': remove, 'preset-message': message };
   vm.runInNewContext(script, {
+    window: { addEventListener() {} },
     document: { getElementById: id => elements[id], createElement: () => ({}) },
     localStorage, crypto: webcrypto, confirm,
   });

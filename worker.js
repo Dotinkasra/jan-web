@@ -58,6 +58,12 @@ h1,h2,h3{margin:0 0 12px}.lead{margin-top:8px;color:#5a6a82}
 .form-row{display:grid;gap:12px}.form-row.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.form-row.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .form-grid label{display:grid;gap:6px;color:#5a6a82}.form-grid input{width:100%;padding:8px 10px;border-radius:8px;border:1px solid #d5dce8;font-size:14px}
 .form-grid select{width:100%;padding:8px 10px;border-radius:8px;border:1px solid #d5dce8;font-size:14px;background:#fff}
+.paifu-source{min-width:0;margin:0;padding:0;border:0}
+.paifu-source legend{margin-bottom:6px;color:#5a6a82}
+.paifu-modes{display:flex;flex-wrap:wrap;gap:8px 16px;margin-bottom:10px}
+.paifu-modes label{display:flex;align-items:center;gap:6px}
+.paifu-modes input{width:auto;margin:0}
+.paifu-source textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid #d5dce8;font-size:14px;resize:vertical}
 .preset-actions{align-self:end;display:flex;flex-wrap:wrap;gap:8px}
 .custom-preset-row{grid-template-columns:minmax(160px,1fr) auto}
 .preset-actions button{flex:1;padding:8px 10px;height:36px;line-height:20px;white-space:nowrap}
@@ -136,12 +142,26 @@ function indexHtml(error = "") {
   const body = `
     <main class="container">
       <h1>ご祝儀精算ツール 雀魂・一番街・天鳳牌譜エディタ形式対応</h1>
-      <p class="lead">雀魂、一番街、または天鳳牌譜エディタ形式（tenhou.net/6 JSON）の牌譜ファイルをアップロードして精算結果を表示します。形式は自動判定します。</p>
+      <p class="lead">雀魂・一番街・天鳳牌譜エディタ形式のファイル、または貼り付けた tenhou.net/6 JSON から精算できます。</p>
       ${errorBlock}
       <form class="form-area" id="analyze-form">
         <div class="form-grid">
+          <fieldset class="paifu-source">
+            <legend>牌譜の入力方法</legend>
+            <div class="paifu-modes">
+              <label><input type="radio" name="paifu_source" value="file" checked />ファイル</label>
+              <label><input type="radio" name="paifu_source" value="text" />JSONを貼り付け</label>
+            </div>
+            <div id="paifu-file-panel">
+              <label>牌譜ファイル（複数選択可）<input type="file" name="paifu_files" accept=".json,.txt" multiple required /></label>
+            </div>
+            <div id="paifu-text-panel" hidden>
+              <label>天鳳牌譜エディタ形式（tenhou.net/6 JSON）
+                <textarea name="paifu_text" rows="7" spellcheck="false" required disabled></textarea>
+              </label>
+            </div>
+          </fieldset>
           <div class="form-row cols-3">
-            <label>牌譜ファイル（複数選択可）<input type="file" name="paifu_files" accept=".json,.txt" multiple required /></label>
             <label>レートプリセット
               <select name="preset" id="preset-select">
                 <option value="custom" selected>カスタム</option>
@@ -349,21 +369,46 @@ function indexHtml(error = "") {
       field.addEventListener("input",onSettingsChange);
       field.addEventListener("change",onSettingsChange);
     }
+    function usesPaifuText(){
+      return form.elements.namedItem("paifu_source").value==="text";
+    }
+    function syncPaifuSource(){
+      const textMode=usesPaifuText();
+      document.getElementById("paifu-file-panel").hidden=textMode;
+      document.getElementById("paifu-text-panel").hidden=!textMode;
+      form.paifu_files.disabled=textMode;
+      form.paifu_text.disabled=!textMode;
+    }
+    form.addEventListener("change",(event)=>{
+      if(event.target.name==="paifu_source")syncPaifuSource();
+    });
+    window.addEventListener("pageshow",syncPaifuSource);
     form.addEventListener("submit",async(e)=>{
       e.preventDefault();
       saveSettings();
-      const fileInput=form.querySelector('input[name="paifu_files"]');
-      const files=Array.from((fileInput&&fileInput.files)||[]);
-      if(files.length===0){alert("牌譜ファイルを選択してください。");return;}
       try{
         const paifuJsonList=[];
         const paifuFileNames=[];
-        for(const file of files){
+        if(usesPaifuText()){
+          let replay;
           try{
-            paifuJsonList.push(JSON.parse(await file.text()));
-            paifuFileNames.push(file.name||"");
-          }catch(parseErr){
-            throw new Error("牌譜ファイルの解析に失敗しました: " + file.name);
+            replay=JSON.parse(form.paifu_text.value);
+          }catch{
+            throw new Error("有効なJSONを貼り付けてください。");
+          }
+          if(!Array.isArray(replay?.log)||!Array.isArray(replay?.name)){
+            throw new Error("天鳳牌譜エディタ形式（tenhou.net/6 JSON）の牌譜を貼り付けてください。");
+          }
+          paifuJsonList.push(replay);
+          paifuFileNames.push("貼り付けた牌譜");
+        }else{
+          for(const file of form.paifu_files.files){
+            try{
+              paifuJsonList.push(JSON.parse(await file.text()));
+              paifuFileNames.push(file.name||"");
+            }catch{
+              throw new Error("牌譜ファイルの解析に失敗しました: " + file.name);
+            }
           }
         }
         const payload={
