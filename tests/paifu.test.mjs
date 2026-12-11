@@ -161,3 +161,29 @@ test('HTTP endpoint accepts Riichi City and mixed-format batches', async () => {
     assert.match(html, /Player 4/);
   }
 });
+
+test('JSON API returns the complete Web result and CSV rows for each replay', async () => {
+  const payload = { ...settings, paifu_json_list: [sample, sample], paifu_file_names: ['A', 'B'] };
+  const endpoint = 'https://example.test/api/v1/analyze';
+  const post = data => current.worker.fetch(new Request(endpoint, {
+    method: 'POST', body: JSON.stringify(data),
+  }));
+  const response = await post(payload);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  const [webResult, webSettings] = current.analyzeFromPayload(payload);
+  assert.deepEqual(body.settings, JSON.parse(JSON.stringify(webSettings)));
+  assert.deepEqual(body.results.map(({ csv_rows, ...result }) => {
+    assert.ok(csv_rows.length > 4);
+    assert.equal(csv_rows[1][0], result.users[0].nickname);
+    return result;
+  }), JSON.parse(JSON.stringify(webResult.contexts)));
+  for (const key of Object.keys(settings)) {
+    assert.equal((await post({ ...payload, [key]: undefined })).status, 400, key);
+  }
+  assert.equal((await post(settings)).status, 400);
+  assert.equal((await current.worker.fetch(new Request(endpoint))).status, 405);
+  const docs = await current.worker.fetch(new Request('https://example.test/docs'));
+  assert.equal(docs.status, 200);
+  assert.match(await docs.text(), /POST \/api\/v1\/analyze/);
+});

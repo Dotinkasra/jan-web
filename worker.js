@@ -1379,10 +1379,90 @@ function analyzeFromPayload(payload) {
   return [{ contexts }, settings];
 }
 
+const apiSettings = {
+  rate: "レート",
+  chip: "チップ金額",
+  uma_1: "ウマ1",
+  uma_2: "ウマ2",
+  oka_1: "初期点",
+  oka_2: "オカ",
+  all_star_chip: "オールスターチップ倍率",
+  yiman_tumo_chip: "役満ツモチップ倍率",
+  yiman_chip: "役満ロンチップ倍率",
+};
+
+function apiDocs() {
+  const fields = Object.entries(apiSettings).map(([key, label]) =>
+    `<li><code>${key}</code> — ${label}</li>`).join("");
+  return layout("精算API仕様", `<main class="container">
+    <h1>精算API仕様</h1>
+    <p><code>POST /api/v1/analyze</code></p>
+    <h2>リクエスト</h2>
+    <p>Content-Type は application/json。雀魂または一番街の牌譜ファイルを読み込み、
+    <code>paifu_json</code> にJSONオブジェクトとして指定してください。
+    複数の場合は代わりに <code>paifu_json_list</code> に空でない配列を指定します。
+    任意で <code>paifu_file_names</code> に表示名の配列を指定できます。</p>
+    <p>次の精算設定はすべて必須です。JSONの整数で指定してください。</p>
+    <ul>${fields}</ul>
+    <h2>レスポンス</h2>
+    <p>成功時は HTTP 200。<code>settings</code> に適用した設定、
+    <code>results</code> に牌譜ごとの結果を入力順で返します。</p>
+    <p>各結果の <code>source_name</code> は表示名、<code>start_time_text</code> は開始日時、
+    <code>users</code> はWeb画面と同じ順位順のプレイヤー一覧です。</p>
+    <p>プレイヤーごとに名前、最終得点、得点精算、祝儀収益・支払・差引、合計精算額、
+    祝儀の内訳、支払明細、対戦相手別の精算を返します。
+    表示用の値に加え、数値の <code>*_raw</code>、
+    <code>bonus_raw</code>、<code>opponent_rows_raw</code> も利用できます。</p>
+    <p><code>csv_rows</code> にはWeb画面のCSV出力と同じ行データが入ります。</p>
+    <h2>curlで呼び出す例</h2>
+    <pre style="overflow:auto">jq -n --slurpfile paifu game.json \\
+  '{"paifu_json":$paifu[0],"rate":50,"chip":500,"uma_1":10,"uma_2":20,
+    "oka_1":25000,"oka_2":30000,"all_star_chip":5,"yiman_tumo_chip":5,"yiman_chip":10}' |
+  curl -H 'Content-Type: application/json' --data-binary @- \\
+    https://jan-web.tyekepon.workers.dev/api/v1/analyze</pre>
+    <p>不正な入力は HTTP 400、POST以外は HTTP 405。エラー本文は
+    <code>{"error":"エラーメッセージ"}</code> です。</p>
+  </main>`);
+}
+
+async function analyzeApi(request) {
+  if (request.method !== "POST") {
+    return Response.json({ error: "POST を使用してください。" }, { status: 405, headers: { Allow: "POST" } });
+  }
+  try {
+    const payload = await request.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("JSONオブジェクトを指定してください。");
+    }
+    for (const [key, label] of Object.entries(apiSettings)) {
+      if (!Number.isSafeInteger(payload[key])) throw new Error(`${label}（${key}）は必須です。整数で指定してください。`);
+    }
+    const replays = payload.paifu_json_list ?? [payload.paifu_json];
+    if (!Array.isArray(replays) || !replays.length || replays.some(
+      (replay) => !replay || typeof replay !== "object" || Array.isArray(replay),
+    )) {
+      throw new Error("牌譜JSONを指定してください。");
+    }
+    const [result, settings] = analyzeFromPayload(payload);
+    const results = (result.contexts ?? [result.context]).map((context) => ({
+      ...context,
+      csv_rows: buildCsvRows(context, settings),
+    }));
+    return Response.json({ settings, results });
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+  }
+}
+
 export default {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (path === "/api/v1/analyze") return analyzeApi(request);
+    if (request.method === "GET" && path === "/docs") {
+      return new Response(apiDocs(), { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
 
     if (path === "/static/style.css") {
       return new Response(STYLE_CSS, { headers: { "content-type": "text/css; charset=utf-8" } });
