@@ -187,3 +187,23 @@ test('JSON API returns the complete Web result and CSV rows for each replay', as
   assert.equal(docs.status, 200);
   assert.match(await docs.text(), /POST \/api\/v1\/analyze/);
 });
+
+test('Tenhou-format Holojan logs work through the Web and API endpoints', async () => {
+  const round = [
+    [0, 0, 0], [25000, 25000, 25000, 25000], [11], [12],
+    [], [], ['r22'], [], [], ['r23'], [], [], [], [], [], [],
+    ['和了', [9000, -8000, 0, 0], [0, 1, 0, '満貫8000点', '一発(1飜)', '赤ドラ(1飜)', '裏ドラ(2飜)']],
+  ];
+  const replay = { name: ['A', 'B', 'C', 'D'], log: [round] };
+  const send = path => current.worker.fetch(new Request('https://example.test' + path, {
+    method: 'POST', body: JSON.stringify({ ...settings, paifu_json: replay }),
+  }));
+  assert.equal((await send('/analyze-json')).status, 200);
+  const response = await send('/api/v1/analyze');
+  assert.equal(response.status, 200);
+  const { results: [{ users }] } = await response.json();
+  assert.deepEqual(users.map(user => user.point_raw), [33000, 25000, 25000, 17000]);
+  assert.equal(users[0].bonus_raw.ron_count.aka_dora, 1);
+  assert.equal(users[0].bonus_raw.ron_count.ura_dora, 2);
+  assert.equal(users[0].bonus_raw.ron_count.ippatsu, 1);
+});
