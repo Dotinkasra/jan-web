@@ -164,7 +164,7 @@ function indexHtml(error = "") {
             <label>オカ<input type="number" name="oka_2" value="30000" required /></label>
           </div>
           <div class="form-row cols-3">
-            <label>オールスターチップ倍率<input type="number" name="all_star_chip" value="5" required /></label>
+            <label>オールスターボーナス<input type="number" name="all_star_chip" value="2" required /></label>
             <label>役満ツモチップ倍率<input type="number" name="yiman_tumo_chip" value="5" required /></label>
             <label>役満ロンチップ倍率<input type="number" name="yiman_chip" value="10" required /></label>
           </div>
@@ -193,6 +193,7 @@ function indexHtml(error = "") {
     <script>
     const form=document.getElementById("analyze-form");
     const presetSelect=form.querySelector('select[name="preset"]');
+    const presetAllStarChip="2";
     const presets={
       tenichi:{rate:10,chip:50,uma_1:10,uma_2:20},
       tensan:{rate:30,chip:100,uma_1:5,uma_2:10},
@@ -278,6 +279,9 @@ function indexHtml(error = "") {
         if(Object.prototype.hasOwnProperty.call(settings,"custom_preset_name"))saveSettings();
       }
     }catch{}
+    if(Object.prototype.hasOwnProperty.call(presets,presetSelect.value)){
+      form.all_star_chip.value=presetAllStarChip;
+    }
     nameInput.value=selectedCustomPreset()?.name??"";
     updateDeleteButton();
     savePresetButton.addEventListener("click",()=>{
@@ -328,6 +332,7 @@ function indexHtml(error = "") {
         form.chip.value=preset.chip;
         form.uma_1.value=preset.uma_1;
         form.uma_2.value=preset.uma_2;
+        form.all_star_chip.value=presetAllStarChip;
       }
       updateDeleteButton();
       saveSettings();
@@ -424,7 +429,7 @@ function makeUser(seat, nickname) {
     chip: 0,
     chip_yen_unit: 500,
     tsumo_target_count: 3,
-    allstar_chip_rate: 5,
+    allstar_chip_rate: 2,
     yiman_tumo_chip_rate: 5,
     yiman_chip_rate: 10,
     transaction: [],
@@ -448,6 +453,7 @@ function normalizeTenhou(paifu) {
   const actions = [];
   const bonusIds = { 一発: 30, 赤ドラ: 32, 裏ドラ: 33 };
   let points;
+  let missingYaku = false;
   for (const round of paifu.log) {
     if (!Array.isArray(round) || round.length !== 17 || !pointsValid(round[1])) fail("局データが不正です。");
     const [outcome, ...details] = Array.isArray(round[16]) ? round[16] : [];
@@ -466,6 +472,7 @@ function normalizeTenhou(paifu) {
       const [seat, from, , value, ...yaku] = details[i + 1];
       if (!validSeat(seat) || !validSeat(from) || typeof value !== "string" ||
           !yaku.every((entry) => typeof entry === "string")) fail("和了明細が不正です。");
+      if (yaku.length === 0) missingYaku = true;
       const counts = new Map();
       for (const entry of yaku) {
         const match = entry.match(/^(一発|赤ドラ|裏ドラ)[(（](\d+)[飜翻][)）]$/u);
@@ -507,6 +514,7 @@ function normalizeTenhou(paifu) {
       result: { players: points.map((point, seat) => ({ seat, part_point_1: point })) },
     },
     data: { data: { actions } },
+    warnings: missingYaku ? ["役明細のない和了があります。一発・赤ドラ・裏ドラなどの祝儀が過少になるため、役明細付きの牌譜を使用してください。"] : [],
   };
 }
 
@@ -1318,6 +1326,7 @@ function resultHtml(result, settings) {
             <h2 class="section-title">${escapeHtml(sectionTitle)}</h2>
           </div>
         </header>
+        ${(context.warnings ?? []).map((warning) => `<p role="status" class="error">${escapeHtml(warning)}</p>`).join("")}
         <div class="toggle-toolbar">
           <button type="button" class="toggle-all" data-section="${sectionId}">全部開く</button>
           <button type="button" class="save-csv" data-section="${sectionId}">CSV保存</button>
@@ -1428,7 +1437,7 @@ function analyzeFromPayload(payload) {
     uma_2: toInt(payload, "uma_2", 20),
     oka_1: toInt(payload, "oka_1", 25000),
     oka_2: toInt(payload, "oka_2", 30000),
-    all_star_chip: toInt(payload, "all_star_chip", 5),
+    all_star_chip: toInt(payload, "all_star_chip", 2),
     yiman_tumo_chip: toInt(payload, "yiman_tumo_chip", 5),
     yiman_chip: toInt(payload, "yiman_chip", 10),
   };
@@ -1447,7 +1456,9 @@ function analyzeFromPayload(payload) {
     paifu = normalizePaifu(paifu);
     const sourceName = fileNames[i] || `牌譜${i + 1}`;
     const startTimeUnix = Number(paifu?.head?.start_time);
-    return buildResultContext(analyzePaifu(paifu, settings), sourceName, startTimeUnix);
+    const context = buildResultContext(analyzePaifu(paifu, settings), sourceName, startTimeUnix);
+    if (paifu.warnings?.length) context.warnings = paifu.warnings;
+    return context;
   });
 
   if (contexts.length === 1) {
@@ -1490,11 +1501,12 @@ function apiDocs() {
     祝儀の内訳、支払明細、対戦相手別の精算を返します。
     表示用の値に加え、数値の <code>*_raw</code>、
     <code>bonus_raw</code>、<code>opponent_rows_raw</code> も利用できます。</p>
+    <p>役明細が欠けている場合は、該当する結果の <code>warnings</code> に案内が入ります。</p>
     <p><code>csv_rows</code> にはWeb画面のCSV出力と同じ行データが入ります。</p>
     <h2>curlで呼び出す例</h2>
     <pre style="overflow:auto">jq -n --slurpfile paifu game.json \\
   '{"paifu_json":$paifu[0],"rate":50,"chip":500,"uma_1":10,"uma_2":20,
-    "oka_1":25000,"oka_2":30000,"all_star_chip":5,"yiman_tumo_chip":5,"yiman_chip":10}' |
+    "oka_1":25000,"oka_2":30000,"all_star_chip":2,"yiman_tumo_chip":5,"yiman_chip":10}' |
   curl -H 'Content-Type: application/json' --data-binary @- \\
     https://jan-web.tyekepon.workers.dev/api/v1/analyze</pre>
     <p>不正な入力は HTTP 400、POST以外は HTTP 405。エラー本文は
